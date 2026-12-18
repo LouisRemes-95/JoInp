@@ -3,8 +3,7 @@ from pathlib import Path
 import meshio
 import numpy as np
 
-from mesh_to_inp.errors import UserError
-
+from joinp.errors import UserError
 
 
 def read_mesh_safe(path: Path):

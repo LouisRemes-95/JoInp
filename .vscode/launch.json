@@ -1,14 +1,19 @@
 {
-    "version": "0.3.0",
+    "version": "0.2.0",
     "configurations": [
         {
-            "name": "Debug mesh-to-inp",
+            "name": "Debug JoInp",
             "type": "debugpy",
             "request": "launch",
-            "program": "${workspaceFolder}/src/mesh_to_inp/cli.py",
+            "program": "${workspaceFolder}/src/joinp/cli.py",
             "console": "integratedTerminal",
             "args": [
-                "${workspaceFolder}/sim_config.yaml"
+                "${workspaceFolder}/test/input/labelled_mesh.mesh",
+                "${workspaceFolder}/test/input/sim_config.yaml",
+                "--output-dir",
+                "${workspaceFolder}/test/output",
+                "--output-name",
+                "labelled_mesh"
             ]
         }
     ]

@@ -1,6 +1,8 @@
+from pathlib import Path
+
 import meshio
 
-from mesh_to_inp.abaqus_writer import (
+from joinp.abaqus_writer import (
     make_assembly_lines,
     make_cohesive_contact_interaction_lines,
     make_interface_surface_lines,
@@ -12,10 +14,10 @@ from mesh_to_inp.abaqus_writer import (
     read_lines,
     rewrite_abaqus_lines,
 )
-from mesh_to_inp.config import CaseConfig
-from mesh_to_inp.errors import UserError
-from mesh_to_inp.interface_contact import build_interface_surface_pairs
-from mesh_to_inp.loading import (
+from joinp.config import CaseConfig
+from joinp.errors import UserError
+from joinp.interface_contact import build_interface_surface_pairs
+from joinp.loading import (
     compute_boundary_tributary_areas,
     compute_face_force_contributions,
     compute_face_resultants,
@@ -23,14 +25,16 @@ from mesh_to_inp.loading import (
     print_force_moment_summary,
     sum_face_force_contributions,
 )
-from mesh_to_inp.mesh_processing import build_region_separated_mesh, read_mesh_safe
-from mesh_to_inp.soft_rbm_springs import (
+from joinp.mesh_processing import build_region_separated_mesh, read_mesh_safe
+from joinp.soft_rbm_springs import (
     build_soft_rbm_springs,
     print_soft_rbm_spring_summary,
 )
 
 
-def convert(case: CaseConfig) -> None:
+def convert(
+    input_path: Path, output_path: Path, case: CaseConfig, verbose: bool = False
+) -> None:
     """
     Convert a meshio mesh file to an Abaqus .inp file using cohesive contact.
 
@@ -40,9 +44,6 @@ def convert(case: CaseConfig) -> None:
         - create element-based master/slave surfaces at region interfaces
         - apply cohesive/contact interaction between those surfaces
     """
-
-    input_path = case.mesh.input
-    output_path = case.job.output
 
     mesh = read_mesh_safe(input_path)
 
@@ -73,7 +74,8 @@ def convert(case: CaseConfig) -> None:
         damping=case.rigid_body_stabilization.damping,
     )
 
-    print_soft_rbm_spring_summary(soft_rbm_spring_set)
+    if verbose:
+        print_soft_rbm_spring_summary(soft_rbm_spring_set)
 
     face_resultants = compute_face_resultants(
         out_points,
@@ -92,22 +94,24 @@ def convert(case: CaseConfig) -> None:
         tributary_areas=tributary_areas,
     )
 
-    print_force_moment_summary(
-        label="Before moment correction:",
-        face_force_contributions=face_force_contributions,
-        points=out_points,
-    )
+    if verbose:
+        print_force_moment_summary(
+            label="Before moment correction:",
+            face_force_contributions=face_force_contributions,
+            points=out_points,
+        )
 
     face_force_contributions = correct_moment_preserving_face_resultants(
         face_force_contributions=face_force_contributions,
         points=out_points,
     )
 
-    print_force_moment_summary(
-        label="After moment correction:",
-        face_force_contributions=face_force_contributions,
-        points=out_points,
-    )
+    if verbose:
+        print_force_moment_summary(
+            label="After moment correction:",
+            face_force_contributions=face_force_contributions,
+            points=out_points,
+        )
 
     nodal_forces = sum_face_force_contributions(
         face_force_contributions=face_force_contributions,
@@ -123,19 +127,13 @@ def convert(case: CaseConfig) -> None:
     lines = read_lines(output_path)
     lines = rewrite_abaqus_lines(lines)
 
-    lines.extend(
-        make_soft_rbm_spring_part_lines(
-            soft_rbm_spring_set,
-        )
-    )
+    lines.extend(make_soft_rbm_spring_part_lines(soft_rbm_spring_set))
 
     if case.solid_section:
         lines.extend(make_solid_section_lines(case.solid_section))
 
     lines.extend(["*END PART"])
 
-    # In contact-interaction mode, only real bulk materials are written as *MATERIAL.
-    # The cohesive/interface material data is used inside *SURFACE INTERACTION.
     bulk_materials = [
         material for material in case.materials if material.cohesive is None
     ]
@@ -143,8 +141,6 @@ def convert(case: CaseConfig) -> None:
     if bulk_materials:
         lines.extend(make_material_lines(bulk_materials))
 
-    # Assembly must contain the surfaces, because *SURFACE is only allowed
-    # inside PART, INSTANCE, or ASSEMBLY levels.
     assembly_lines = make_assembly_lines()
 
     end_assembly_index = assembly_lines.index("*END ASSEMBLY")
@@ -166,9 +162,7 @@ def convert(case: CaseConfig) -> None:
         )
     )
 
-    extra_boundary_lines = make_soft_rbm_ground_boundary_lines(
-        soft_rbm_spring_set,
-    )
+    extra_boundary_lines = make_soft_rbm_ground_boundary_lines(soft_rbm_spring_set)
 
     lines.extend(
         make_step_with_cloads_lines(
@@ -178,6 +172,7 @@ def convert(case: CaseConfig) -> None:
             extra_boundary_lines=extra_boundary_lines,
         )
     )
+
     clean_lines = [line if line.strip() else "**" for line in lines]
 
     with open(output_path, "w", encoding="utf-8") as f:

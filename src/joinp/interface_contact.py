@@ -2,7 +2,6 @@ from dataclasses import dataclass
 
 import numpy as np
 
-
 # C3D4 local face definitions.
 # Local node ids are Python 0-based positions inside one tetra connectivity row.
 C3D4_FACE_NODES = {
@@ -65,9 +64,7 @@ def build_interface_surface_pairs(
             face_nodes = tuple(int(tet[i]) for i in local_face_nodes)
             face_key = tuple(sorted(face_nodes))
 
-            face_map.setdefault(face_key, []).append(
-                (tet_id, region, face_label)
-            )
+            face_map.setdefault(face_key, []).append((tet_id, region, face_label))
 
     faces_by_pair: dict[tuple[int, int], list[_InterfaceFace]] = {}
 

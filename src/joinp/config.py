@@ -1,21 +1,11 @@
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import yaml
 
-from mesh_to_inp.errors import UserError
-
-
-@dataclass(frozen=True)
-class JobConfig:
-    name: str
-    output: Path
-
-
-@dataclass(frozen=True)
-class MeshConfig:
-    input: Path
+from joinp.errors import UserError
 
 
 @dataclass(frozen=True)
@@ -127,8 +117,7 @@ class StepConfig:
 
 @dataclass(frozen=True)
 class CaseConfig:
-    job: JobConfig
-    mesh: MeshConfig
+    loading_name: str
     materials: list[MaterialConfig]
     solid_section: SolidSectionConfig | None
     cohesive_section: CohesiveSectionConfig | None
@@ -154,31 +143,21 @@ def load_case(path: Path) -> CaseConfig:
     if not isinstance(raw, dict):
         raise UserError("Case file must contain a YAML dictionary.")
 
-    return _parse_case(raw, base_dir=path.parent)
+    return _parse_case(raw)
 
 
-def _parse_case(raw: dict[str, Any], base_dir: Path) -> CaseConfig:
-    job_raw = raw.get("job")
-    mesh_raw = raw.get("mesh")
+def _parse_case(raw: dict[str, Any]) -> CaseConfig:
+    loading_raw = raw.get("loading")
 
-    if not isinstance(job_raw, dict):
-        raise UserError("Missing or invalid 'job' section in case file.")
+    if not isinstance(loading_raw, dict):
+        raise UserError("Missing or invalid 'loading' section.")
 
-    if not isinstance(mesh_raw, dict):
-        raise UserError("Missing or invalid 'mesh' section in case file.")
+    loading_name = loading_raw.get("name")
 
-    job_name = job_raw.get("name")
-    output_path = job_raw.get("output")
-    input_path = mesh_raw.get("input")
-
-    if not isinstance(job_name, str) or not job_name.strip():
-        raise UserError("Missing or invalid required field: job.name")
-
-    if output_path is None:
-        raise UserError("Missing required field: job.output")
-
-    if input_path is None:
-        raise UserError("Missing required field: mesh.input")
+    if not isinstance(loading_name, str) or not re.fullmatch(
+        r"[A-Za-z0-9][A-Za-z0-9_.-]*", loading_name
+    ):
+        raise UserError("Invalid or missing 'loading.name'.")
 
     materials = _parse_materials(raw.get("materials"))
 
@@ -190,27 +169,17 @@ def _parse_case(raw: dict[str, Any], base_dir: Path) -> CaseConfig:
     if not isinstance(sections_raw, dict):
         raise UserError("'sections' must be a dictionary.")
 
-    solid_section = _parse_solid_section(
-        sections_raw.get("solid"),
-        materials,
-    )
-    cohesive_section = _parse_cohesive_section(
-        sections_raw.get("cohesive"),
-        materials,
-    )
+    solid_section = _parse_solid_section(sections_raw.get("solid"), materials)
+    cohesive_section = _parse_cohesive_section(sections_raw.get("cohesive"), materials)
 
-    rigid_body_stabilization = _parse_rigid_body_stabilization(raw.get("rigid_body_stabilization"))
-    macro_stress = _parse_macro_stress(raw.get("loading"))
+    rigid_body_stabilization = _parse_rigid_body_stabilization(
+        raw.get("rigid_body_stabilization")
+    )
+    macro_stress = _parse_macro_stress(loading_raw)
     step = _parse_step(raw.get("step"))
 
     return CaseConfig(
-        job=JobConfig(
-            name=job_name.strip(),
-            output=(base_dir / output_path).resolve(),
-        ),
-        mesh=MeshConfig(
-            input=(base_dir / input_path).resolve(),
-        ),
+        loading_name=loading_name,
         materials=materials,
         solid_section=solid_section,
         cohesive_section=cohesive_section,
@@ -476,6 +445,7 @@ def _parse_cohesive_section(
         response=response,
     )
 
+
 def _parse_rigid_body_stabilization(
     raw,
 ) -> RigidBodyStabilizationConfig:
@@ -506,6 +476,7 @@ def _parse_rigid_body_stabilization(
         stiffness=stiffness,
         damping=damping,
     )
+
 
 def _parse_macro_stress(raw: Any) -> MacroStressConfig:
     if not isinstance(raw, dict):

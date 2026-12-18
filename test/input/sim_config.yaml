@@ -1,10 +1,3 @@
-job:
-  name: labelled_mesh
-  output: test/output/labelled_mesh_XZ.inp
-
-mesh:
-  input: test/input/labelled_mesh.mesh
-
 materials:
   - name: Bulk
     density: 1.30e-9
@@ -42,6 +35,7 @@ sections:
     response: TRACTION SEPARATION
 
 loading:
+  name: XZ
   macro_stress:
     sxx: 0.0
     syy: 0.0
