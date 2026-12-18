@@ -1,28 +1,29 @@
 import meshio
 
-from mesh_to_inp.config import CaseConfig
-from mesh_to_inp.mesh_processing import read_mesh_safe, build_region_separated_mesh
-from mesh_to_inp.interface_contact import build_interface_surface_pairs
 from mesh_to_inp.abaqus_writer import (
+    make_assembly_lines,
+    make_cohesive_contact_interaction_lines,
+    make_interface_surface_lines,
+    make_material_lines,
+    make_soft_rbm_ground_boundary_lines,
+    make_soft_rbm_spring_part_lines,
+    make_solid_section_lines,
+    make_step_with_cloads_lines,
     read_lines,
     rewrite_abaqus_lines,
-    make_material_lines,
-    make_solid_section_lines,
-    make_assembly_lines,
-    make_step_with_cloads_lines,
-    make_interface_surface_lines,
-    make_cohesive_contact_interaction_lines,
-    make_soft_rbm_spring_part_lines,
-    make_soft_rbm_ground_boundary_lines,
 )
+from mesh_to_inp.config import CaseConfig
+from mesh_to_inp.errors import UserError
+from mesh_to_inp.interface_contact import build_interface_surface_pairs
 from mesh_to_inp.loading import (
-    compute_face_resultants,
     compute_boundary_tributary_areas,
     compute_face_force_contributions,
+    compute_face_resultants,
     correct_moment_preserving_face_resultants,
-    sum_face_force_contributions,
     print_force_moment_summary,
+    sum_face_force_contributions,
 )
+from mesh_to_inp.mesh_processing import build_region_separated_mesh, read_mesh_safe
 from mesh_to_inp.soft_rbm_springs import (
     build_soft_rbm_springs,
     print_soft_rbm_spring_summary,
@@ -45,10 +46,10 @@ def convert(case: CaseConfig) -> None:
 
     mesh = read_mesh_safe(input_path)
 
-    key = next(iter(mesh.cell_data), None)
-    if key is None:
-        meshio.write(output_path, mesh, file_format="abaqus")
-        return
+    key = "medit:ref"
+
+    if "tetra" not in mesh.cell_data_dict.get(key, {}):
+        raise UserError("Mesh contains no tetrahedron region labels.")
 
     (
         out_points,
@@ -69,6 +70,7 @@ def convert(case: CaseConfig) -> None:
     soft_rbm_spring_set = build_soft_rbm_springs(
         points=out_points,
         stiffness=case.rigid_body_stabilization.stiffness,
+        damping=case.rigid_body_stabilization.damping,
     )
 
     print_soft_rbm_spring_summary(soft_rbm_spring_set)
@@ -121,7 +123,11 @@ def convert(case: CaseConfig) -> None:
     lines = read_lines(output_path)
     lines = rewrite_abaqus_lines(lines)
 
-    lines.extend(make_soft_rbm_spring_part_lines(soft_rbm_spring_set,))
+    lines.extend(
+        make_soft_rbm_spring_part_lines(
+            soft_rbm_spring_set,
+        )
+    )
 
     if case.solid_section:
         lines.extend(make_solid_section_lines(case.solid_section))
@@ -131,9 +137,7 @@ def convert(case: CaseConfig) -> None:
     # In contact-interaction mode, only real bulk materials are written as *MATERIAL.
     # The cohesive/interface material data is used inside *SURFACE INTERACTION.
     bulk_materials = [
-        material
-        for material in case.materials
-        if material.cohesive is None
+        material for material in case.materials if material.cohesive is None
     ]
 
     if bulk_materials:
@@ -161,7 +165,7 @@ def convert(case: CaseConfig) -> None:
             cohesive_material=cohesive_contact_material,
         )
     )
-    
+
     extra_boundary_lines = make_soft_rbm_ground_boundary_lines(
         soft_rbm_spring_set,
     )
@@ -174,10 +178,7 @@ def convert(case: CaseConfig) -> None:
             extra_boundary_lines=extra_boundary_lines,
         )
     )
-    clean_lines = [
-        line if line.strip() else "**"
-        for line in lines
-    ]
+    clean_lines = [line if line.strip() else "**" for line in lines]
 
     with open(output_path, "w", encoding="utf-8") as f:
         f.write("\n".join(clean_lines))
@@ -185,9 +186,7 @@ def convert(case: CaseConfig) -> None:
 
 def _find_cohesive_contact_material(case: CaseConfig):
     cohesive_materials = [
-        material
-        for material in case.materials
-        if material.cohesive is not None
+        material for material in case.materials if material.cohesive is not None
     ]
 
     if len(cohesive_materials) != 1:

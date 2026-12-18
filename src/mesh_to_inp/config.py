@@ -75,6 +75,7 @@ class CohesiveSectionConfig:
 @dataclass(frozen=True)
 class RigidBodyStabilizationConfig:
     stiffness: float
+    damping: float
 
 
 @dataclass(frozen=True)
@@ -491,8 +492,19 @@ def _parse_rigid_body_stabilization(
         label="rigid_body_stabilization.stiffness",
     )
 
+    damping = _number(
+        raw,
+        "damping",
+        default=0.0,
+        label="rigid_body_stabilization.damping",
+    )
+
+    if damping < 0.0:
+        raise UserError("'rigid_body_stabilization.damping' must be non-negative.")
+
     return RigidBodyStabilizationConfig(
         stiffness=stiffness,
+        damping=damping,
     )
 
 def _parse_macro_stress(raw: Any) -> MacroStressConfig:

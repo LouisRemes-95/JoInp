@@ -8,7 +8,8 @@ class SoftRigidBodySpring:
     name: str
     selected_node_id: int
     ground_node_id: int
-    element_id: int
+    spring_element_id: int
+    dashpot_element_id: int
     dof: int
     selected_position: np.ndarray
     ground_position: np.ndarray
@@ -19,17 +20,22 @@ class SoftRigidBodySpring:
 @dataclass(frozen=True)
 class SoftRigidBodySpringSet:
     stiffness: float
+    damping: float
     springs: list[SoftRigidBodySpring]
 
 
 def build_soft_rbm_springs(
     points: np.ndarray,
     stiffness: float,
+    damping: float = 0.0,
     ground_node_start_id: int = 90_000_001,
     spring_element_start_id: int = 91_000_001,
+    dashpot_element_start_id: int = 92_000_001,
 ) -> SoftRigidBodySpringSet:
     """
     Build six weak scalar SPRING2 constraints to regularize rigid-body motion.
+
+    If damping > 0, each spring gets a parallel DASHPOT2 element.
 
     Node ids are Abaqus 1-based.
 
@@ -42,13 +48,18 @@ def build_soft_rbm_springs(
         E: xmin ymax zmin, U2
         F: xmax ymin zmin, U3
 
-    These six scalar springs control the six rigid-body modes through weak
-    penalties instead of hard displacement constraints.
+    These six scalar spring/dashpot pairs control the six rigid-body modes
+    weakly, instead of imposing hard displacement constraints.
     """
 
     if stiffness <= 0.0:
         raise ValueError(
             f"Soft rigid-body spring stiffness must be positive. Got {stiffness}."
+        )
+
+    if damping < 0.0:
+        raise ValueError(
+            f"Soft rigid-body damping must be non-negative. Got {damping}."
         )
 
     mins = points.min(axis=0)
@@ -79,14 +90,16 @@ def build_soft_rbm_springs(
         selected_nodes.add(selected_node_id)
 
         ground_node_id = ground_node_start_id + i
-        element_id = spring_element_start_id + i
+        spring_element_id = spring_element_start_id + i
+        dashpot_element_id = dashpot_element_start_id + i
 
         springs.append(
             SoftRigidBodySpring(
                 name=name,
                 selected_node_id=selected_node_id,
                 ground_node_id=ground_node_id,
-                element_id=element_id,
+                spring_element_id=spring_element_id,
+                dashpot_element_id=dashpot_element_id,
                 dof=dof,
                 selected_position=selected_position,
                 ground_position=selected_position.copy(),
@@ -102,6 +115,7 @@ def build_soft_rbm_springs(
 
     return SoftRigidBodySpringSet(
         stiffness=float(stiffness),
+        damping=float(damping),
         springs=springs,
     )
 
@@ -187,13 +201,15 @@ def print_soft_rbm_spring_summary(
 ) -> None:
     print("Soft rigid-body spring stabilization:")
     print(f"  stiffness: {spring_set.stiffness}")
+    print(f"  damping  : {spring_set.damping}")
 
     for spring in spring_set.springs:
         print(
             f"  {spring.name}: "
             f"node={spring.selected_node_id}, "
             f"ground={spring.ground_node_id}, "
-            f"element={spring.element_id}, "
+            f"spring_element={spring.spring_element_id}, "
+            f"dashpot_element={spring.dashpot_element_id}, "
             f"dof=U{spring.dof}, "
             f"distance_to_target={spring.distance_to_target}"
         )

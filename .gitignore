@@ -9,7 +9,4 @@ wheels/
 # Virtual environments
 .venv
 
-# Test files
-*.mesh
-*.inp
-*.ply
+output/

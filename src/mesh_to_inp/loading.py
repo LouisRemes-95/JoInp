@@ -102,113 +102,50 @@ def compute_boundary_tributary_areas(
     tetras: np.ndarray,
     tetra_regions: np.ndarray,
     region_lut: dict[int, np.ndarray],
-    boundary_band_fraction: float = 0.01,
-    normal_tolerance: float = 0.5,
+    relative_tolerance: float = 1e-10,
 ) -> BoundaryTributaryAreas:
-    """
-    Compute nodal tributary projected areas on the six exterior RVE faces.
+    lower = points.min(axis=0)
+    upper = points.max(axis=0)
 
-    Important:
-        The input tetras and points are the ORIGINAL mesh topology.
-        The returned node ids are the DUPLICATED Abaqus node ids, 1-based.
+    tolerance = relative_tolerance * np.linalg.norm(upper - lower)
 
-    Why:
-        The original topology is needed to detect true external faces.
-        region_lut maps original node ids to duplicated output node ids.
-    """
+    external_triangles = extract_external_triangles_with_region(tetras, tetra_regions)
 
-    mins = points.min(axis=0)
-    maxs = points.max(axis=0)
-    lengths = maxs - mins
+    tri_nodes = external_triangles[:, :3]
+    tri_regions = external_triangles[:, 3]
 
-    max_length = float(lengths.max())
-    band = boundary_band_fraction * max_length
+    coords = points[tri_nodes]
 
-    external_triangles = extract_external_triangles_with_region(
-        tetras=tetras,
-        tetra_regions=tetra_regions,
-    )
-
-    xmin = _tributary_areas_on_box_side(
-        points=points,
-        triangles_with_region=external_triangles,
-        axis=0,
-        side="min",
-        side_value=mins[0],
-        band=band,
-        face_normal=np.asarray([-1.0, 0.0, 0.0]),
-        region_lut=region_lut,
-        normal_tolerance=normal_tolerance,
-    )
-
-    xmax = _tributary_areas_on_box_side(
-        points=points,
-        triangles_with_region=external_triangles,
-        axis=0,
-        side="max",
-        side_value=maxs[0],
-        band=band,
-        face_normal=np.asarray([1.0, 0.0, 0.0]),
-        region_lut=region_lut,
-        normal_tolerance=normal_tolerance,
-    )
-
-    ymin = _tributary_areas_on_box_side(
-        points=points,
-        triangles_with_region=external_triangles,
+    areas = 0.5 * np.linalg.norm(
+        np.cross(coords[:, 1] - coords[:, 0], coords[:, 2] - coords[:, 0]),
         axis=1,
-        side="min",
-        side_value=mins[1],
-        band=band,
-        face_normal=np.asarray([0.0, -1.0, 0.0]),
-        region_lut=region_lut,
-        normal_tolerance=normal_tolerance,
     )
 
-    ymax = _tributary_areas_on_box_side(
-        points=points,
-        triangles_with_region=external_triangles,
-        axis=1,
-        side="max",
-        side_value=maxs[1],
-        band=band,
-        face_normal=np.asarray([0.0, 1.0, 0.0]),
-        region_lut=region_lut,
-        normal_tolerance=normal_tolerance,
-    )
+    tributary_areas: dict[str, dict[int, float]] = {}
 
-    zmin = _tributary_areas_on_box_side(
-        points=points,
-        triangles_with_region=external_triangles,
-        axis=2,
-        side="min",
-        side_value=mins[2],
-        band=band,
-        face_normal=np.asarray([0.0, 0.0, -1.0]),
-        region_lut=region_lut,
-        normal_tolerance=normal_tolerance,
-    )
+    for axis, axis_name in enumerate(("x", "y", "z")):
+        for side, side_value in (("min", lower[axis]), ("max", upper[axis])):
+            mask = np.all(np.abs(coords[:, :, axis] - side_value) <= tolerance, axis=1)
 
-    zmax = _tributary_areas_on_box_side(
-        points=points,
-        triangles_with_region=external_triangles,
-        axis=2,
-        side="max",
-        side_value=maxs[2],
-        band=band,
-        face_normal=np.asarray([0.0, 0.0, 1.0]),
-        region_lut=region_lut,
-        normal_tolerance=normal_tolerance,
-    )
+            face_areas: dict[int, float] = {}
 
-    return BoundaryTributaryAreas(
-        xmin=xmin,
-        xmax=xmax,
-        ymin=ymin,
-        ymax=ymax,
-        zmin=zmin,
-        zmax=zmax,
-    )
+            for nodes, region, area in zip(
+                tri_nodes[mask], tri_regions[mask], areas[mask]
+            ):
+                lut = region_lut[int(region)]
+
+                for node_id in lut[nodes]:
+                    if node_id < 0:
+                        raise ValueError("Invalid region node mapping.")
+
+                    abaqus_id = int(node_id) + 1
+                    face_areas[abaqus_id] = (
+                        face_areas.get(abaqus_id, 0.0) + float(area) / 3.0
+                    )
+
+            tributary_areas[f"{axis_name}{side}"] = face_areas
+
+    return BoundaryTributaryAreas(**tributary_areas)
 
 
 def extract_external_triangles_with_region(
@@ -275,112 +212,6 @@ def extract_external_triangles_with_region(
         return np.empty((0, 4), dtype=int)
 
     return np.asarray(external_faces, dtype=int)
-
-
-def _tributary_areas_on_box_side(
-    points: np.ndarray,
-    triangles_with_region: np.ndarray,
-    axis: int,
-    side: str,
-    side_value: float,
-    band: float,
-    face_normal: np.ndarray,
-    region_lut: dict[int, np.ndarray],
-    normal_tolerance: float,
-) -> dict[int, float]:
-    """
-    Compute nodal projected tributary area for one bounding-box side.
-
-    Selection:
-        1. triangle centroid must lie within a coordinate slab near the side
-        2. triangle normal must be sufficiently aligned with the side normal
-
-    The projected triangle area is used:
-        A_projected = A_triangle * abs(n_triangle dot n_face)
-    """
-
-    if triangles_with_region.size == 0:
-        return {}
-
-    tri_nodes = triangles_with_region[:, :3]
-    tri_regions = triangles_with_region[:, 3]
-
-    coords = points[tri_nodes]
-    centroids = coords.mean(axis=1)
-
-    if side == "min":
-        slab_mask = centroids[:, axis] <= side_value + band
-    elif side == "max":
-        slab_mask = centroids[:, axis] >= side_value - band
-    else:
-        raise ValueError(f"Unknown side: {side}")
-
-    normals = _triangle_normals(coords)
-    alignment = np.abs(normals @ face_normal)
-
-    aligned_mask = alignment >= normal_tolerance
-    selected_mask = slab_mask & aligned_mask
-
-    selected_tri_nodes = tri_nodes[selected_mask]
-    selected_regions = tri_regions[selected_mask]
-    selected_coords = coords[selected_mask]
-    selected_alignment = alignment[selected_mask]
-
-    tributary_areas: dict[int, float] = {}
-
-    for nodes, region_id, triangle_coords, normal_alignment in zip(
-        selected_tri_nodes,
-        selected_regions,
-        selected_coords,
-        selected_alignment,
-    ):
-        raw_area = _triangle_area(triangle_coords)
-        projected_area = raw_area * float(normal_alignment)
-        nodal_share = projected_area / 3.0
-
-        lut = region_lut[int(region_id)]
-
-        for original_node_id in nodes:
-            output_node_id = int(lut[int(original_node_id)])
-
-            if output_node_id < 0:
-                raise ValueError(
-                    f"Original node {original_node_id} is not mapped for "
-                    f"region {region_id}."
-                )
-
-            abaqus_node_id = output_node_id + 1
-            tributary_areas[abaqus_node_id] = (
-                tributary_areas.get(abaqus_node_id, 0.0) + nodal_share
-            )
-
-    return tributary_areas
-
-
-def _triangle_normals(coords: np.ndarray) -> np.ndarray:
-    """
-    Compute unit normals for triangle coordinates with shape (n, 3, 3).
-    """
-
-    v1 = coords[:, 1, :] - coords[:, 0, :]
-    v2 = coords[:, 2, :] - coords[:, 0, :]
-
-    normals = np.cross(v1, v2)
-    norms = np.linalg.norm(normals, axis=1)
-
-    valid = norms > 0.0
-
-    unit_normals = np.zeros_like(normals)
-    unit_normals[valid] = normals[valid] / norms[valid, None]
-
-    return unit_normals
-
-
-def _triangle_area(coords: np.ndarray) -> float:
-    v1 = coords[1] - coords[0]
-    v2 = coords[2] - coords[0]
-
-    return 0.5 * float(np.linalg.norm(np.cross(v1, v2)))
 
 
 def compute_face_force_contributions(
@@ -578,8 +409,7 @@ def correct_moment_preserving_face_resultants(
 
     for face_name, face_forces in face_force_contributions.forces_by_face.items():
         corrected[face_name] = {
-            node_id: force.copy()
-            for node_id, force in face_forces.items()
+            node_id: force.copy() for node_id, force in face_forces.items()
         }
 
     for value, (face_name, node_id, component) in zip(correction, variables):
@@ -734,29 +564,3 @@ def print_nodal_force_summary(nodal_forces: NodalForces) -> None:
     print("Nodal force summary:")
     print(f"  number of loaded nodes: {len(nodal_forces.forces)}")
     print(f"  total force: {total}")
-
-
-def debug_boundary_detection(
-    points: np.ndarray,
-    tetras: np.ndarray,
-    tetra_regions: np.ndarray,
-    boundary_band_fraction: float = 0.01,
-    normal_tolerance: float = 0.5,
-) -> None:
-    mins = points.min(axis=0)
-    maxs = points.max(axis=0)
-    lengths = maxs - mins
-    band = boundary_band_fraction * float(lengths.max())
-
-    external_triangles = extract_external_triangles_with_region(
-        tetras=tetras,
-        tetra_regions=tetra_regions,
-    )
-
-    print("Boundary detection debug:")
-    print(f"  mins: {mins}")
-    print(f"  maxs: {maxs}")
-    print(f"  lengths: {lengths}")
-    print(f"  band: {band}")
-    print(f"  external triangles: {len(external_triangles)}")
-    print(f"  normal tolerance: {normal_tolerance}")

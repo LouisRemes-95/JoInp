@@ -163,7 +163,8 @@ def make_soft_rbm_spring_part_lines(
     spring_set,
 ) -> list[str]:
     """
-    Add ground nodes and SPRING2 elements inside the PART.
+    Add ground nodes, SPRING2 elements, and optional DASHPOT2 elements
+    inside the PART.
 
     These lines must be written before *END PART.
     """
@@ -194,18 +195,18 @@ def make_soft_rbm_spring_part_lines(
     spring_element_ids = []
 
     for spring in spring_set.springs:
-        elset_name = _soft_rbm_spring_elset_name(spring)
-        spring_element_ids.append(str(spring.element_id))
+        spring_elset_name = _soft_rbm_spring_elset_name(spring)
+        spring_element_ids.append(str(spring.spring_element_id))
 
         lines.extend(
             [
-                f"*ELEMENT, TYPE=SPRING2, ELSET={elset_name}",
+                f"*ELEMENT, TYPE=SPRING2, ELSET={spring_elset_name}",
                 (
-                    f"{spring.element_id}, "
+                    f"{spring.spring_element_id}, "
                     f"{spring.selected_node_id}, "
                     f"{spring.ground_node_id}"
                 ),
-                f"*SPRING, ELSET={elset_name}",
+                f"*SPRING, ELSET={spring_elset_name}",
                 f"{spring.dof}, {spring.dof}",
                 f"{format_float(float(spring_set.stiffness))}",
             ]
@@ -219,7 +220,50 @@ def make_soft_rbm_spring_part_lines(
         ]
     )
 
+    if spring_set.damping > 0.0:
+        lines.extend(
+            [
+                "",
+                "** --- Soft rigid-body dashpot elements ---",
+            ]
+        )
+
+        dashpot_element_ids = []
+
+        for spring in spring_set.springs:
+            dashpot_elset_name = _soft_rbm_dashpot_elset_name(spring)
+            dashpot_element_ids.append(str(spring.dashpot_element_id))
+
+            lines.extend(
+                [
+                    f"*ELEMENT, TYPE=DASHPOT2, ELSET={dashpot_elset_name}",
+                    (
+                        f"{spring.dashpot_element_id}, "
+                        f"{spring.selected_node_id}, "
+                        f"{spring.ground_node_id}"
+                    ),
+                    f"*DASHPOT, ELSET={dashpot_elset_name}",
+                    f"{spring.dof}, {spring.dof}",
+                    f"{format_float(float(spring_set.damping))}",
+                ]
+            )
+
+        lines.extend(
+            [
+                "",
+                "*ELSET, ELSET=RBM_SOFT_DASHPOTS",
+                ", ".join(dashpot_element_ids),
+            ]
+        )
+
     return lines
+
+def _soft_rbm_spring_elset_name(spring) -> str:
+    return f"RBM_SPRING_{spring.name}"
+
+
+def _soft_rbm_dashpot_elset_name(spring) -> str:
+    return f"RBM_DASHPOT_{spring.name}"
 
 
 def make_soft_rbm_ground_boundary_lines(

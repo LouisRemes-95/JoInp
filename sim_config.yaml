@@ -1,9 +1,9 @@
 job:
-  name: mmg_remesh_x4_S
-  output: mmg_remesh_x4_S.inp
+  name: labelled_mesh
+  output: test/output/labelled_mesh_XZ.inp
 
 mesh:
-  input: mmg_remesh_x4_S.mesh
+  input: test/input/labelled_mesh.mesh
 
 materials:
   - name: Bulk
@@ -28,7 +28,8 @@ materials:
         stabilization: 1.0e-4
 
 rigid_body_stabilization:
-  stiffness: 1.0e-4
+  stiffness: 1.0e-3
+  damping: 1.0e-5
 
 sections:
   solid:
@@ -42,11 +43,11 @@ sections:
 
 loading:
   macro_stress:
-    sxx: 10.0
+    sxx: 0.0
     syy: 0.0
     szz: 0.0
     sxy: 0.0
-    sxz: 0.0
+    sxz: 10.0
     syz: 0.0
 
 step:
